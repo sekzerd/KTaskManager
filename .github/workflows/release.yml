@@ -3,14 +3,14 @@ name: Build & Release
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['v*.*.*']
     paths-ignore:
       - 'README.md'
       - 'docs/**'
   workflow_dispatch:
     inputs:
       publish_release:
-        description: '编译完成后发布/更新 GitHub Release'
+        description: "手动在 tag 上运行时发布/更新 GitHub Release（在 main 上运行只构建）"
         required: true
         type: boolean
         default: true
@@ -26,6 +26,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Validate Release Tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+            throw "发布标签必须符合 vX.Y.Z 版本规则（例如 v0.1.0），当前标签为: $tag"
+          }
+          Write-Host "Release tag: $tag"
 
       - name: Configure & Build Minimal-Size KTaskManager.exe
         shell: pwsh
@@ -67,10 +77,11 @@ jobs:
           path: dist/*
 
   release:
-    name: Publish GitHub Release
+    name: Publish Versioned Release
     needs: [build-windows]
     if: |
       success() &&
+      startsWith(github.ref, 'refs/tags/') &&
       (github.event_name != 'workflow_dispatch' || inputs.publish_release)
     runs-on: ubuntu-24.04
 
@@ -84,21 +95,10 @@ jobs:
       - name: List Release Assets
         run: ls -lh release-assets/
 
-      - name: Publish Versioned Release (v* Tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish Versioned Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
           generate_release_notes: true
-          files: release-assets/*
-
-      - name: Update Rolling Latest Release (main)
-        if: "!startsWith(github.ref, 'refs/tags/v')"
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: Latest Build (main)
-          body: |
-            自动构建于提交 `${{ github.sha }}`（Clang-CL `-Oz` + Full LTO + Outliner/ICF + Hybrid CRT，零外部运行时依赖单文件可执行程序）。
-          prerelease: true
-          make_latest: false
           files: release-assets/*
